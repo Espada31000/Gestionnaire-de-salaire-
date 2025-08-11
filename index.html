@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Gestion Salaire — Sombre (avec camembert et mois)</title>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+
+<style>
+  body{margin:0;font-family:Inter,Arial,sans-serif;background:#0b1220;color:#e6eef8;padding:14px}
+  .wrap{max-width:760px;margin:0 auto}
+  .header{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+  .logo{width:48px;height:48px;border-radius:10px;background:linear-gradient(90deg,#60a5fa,#7c3aed);display:flex;align-items:center;justify-content:center;font-weight:700;color:#021025}
+  h1{margin:0;font-size:1.05rem}
+  .grid{display:grid;gap:12px}
+  @media(min-width:720px){ .grid{grid-template-columns:360px 1fr} }
+
+  .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,0.03)}
+  label{display:block;font-size:13px;color:#9aa4b2;margin-bottom:6px}
+  input,select,button{width:100%;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;font-size:15px}
+  .row{display:flex;gap:8px}
+  .half{flex:1}
+  .btn{background:linear-gradient(90deg,#60a5fa,#7c3aed);color:#021025;border:0;padding:10px;border-radius:10px;cursor:pointer;font-weight:600}
+  .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.04);color:#60a5fa}
+  .table{width:100%;margin-top:8px;border-collapse:collapse}
+  .table th,.table td{padding:8px;text-align:left;border-bottom:1px solid rgba(255,255,255,0.03)}
+  .empty{color:#9aa4b2;padding:14px;text-align:center}
+  .totals{display:flex;gap:12px;margin-top:12px}
+  .totalCard{flex:1;padding:10px;border-radius:8px;background:rgba(255,255,255,0.02);text-align:center}
+  .small{font-size:13px;color:#9aa4b2;margin-top:6px}
+  .deleteBtn{background:transparent;border:1px solid rgba(255,255,255,0.04);color:#fb7185;padding:6px 8px;border-radius:8px;cursor:pointer}
+  canvas{max-width:100%;height:auto;border-radius:10px;background:transparent;margin-top:10px}
+
+  /* ajout du sélecteur de mois */
+  #moisSelect {
+    margin-bottom: 12px;
+    font-size: 15px;
+    color: inherit;
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.04);
+    border-radius: 10px;
+    padding: 10px;
+    width: 100%;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="logo">GS</div>
+    <div>
+      <h1>Gestion Salaire — Sombre</h1>
+      <div class="small">Graphique circulaire des dépenses / reste</div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+
+      <!-- Sélecteur de mois -->
+      <label for="moisSelect">Sélectionnez le mois :</label>
+      <input type="month" id="moisSelect" />
+
+      <label for="salaire">Salaire mensuel</label>
+      <input id="salaire" type="number" placeholder="Entrer salaire" />
+
+      <div style="margin-top:8px;display:flex;gap:8px">
+        <button id="saveSalary" class="btn" style="flex:1">Enregistrer</button>
+        <button id="clearMonth" class="btn secondary" style="flex:1">Vider ce mois</button>
+      </div>
+
+      <hr style="border:none;border-top:1px solid rgba(255,255,255,0.03);margin:12px 0">
+
+      <label>Nouvelle dépense</label>
+      <input id="nom" type="text" placeholder="Nom de l'achat" />
+      <div class="row" style="margin-top:8px">
+        <input id="prix" type="number" class="half" placeholder="Prix" />
+        <input id="date" type="date" class="half" />
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px">
+        <button id="add" class="btn" style="flex:1">Ajouter</button>
+        <button id="export" class="btn secondary" style="flex:1">Exporter CSV</button>
+      </div>
+
+      <div class="small">Les données restent sur ton téléphone (localStorage).</div>
+      <div id="errorMsg" class="small" style="color:#fb7185;display:none;margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px 0">Dépenses</h3>
+
+      <div style="max-height:320px;overflow:auto">
+        <table class="table">
+          <thead><tr><th>Date</th><th>Nom</th><th>Prix</th><th>Action</th></tr></thead>
+          <tbody id="liste"></tbody>
+        </table>
+      </div>
+
+      <div class="totals">
+        <div class="totalCard">
+          <small>Total dépenses</small>
+          <div id="total" style="font-size:18px;margin-top:6px">0.00 DA</div>
+        </div>
+        <div class="totalCard">
+          <small>Reste salaire</small>
+          <div id="reste" style="font-size:18px;margin-top:6px">0.00 DA</div>
+        </div>
+      </div>
+
+      <canvas id="pieChart" aria-label="Graphique des dépenses" role="img"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function(){
+  const STORAGE_KEY = "gestion_salaire_v_chart";
+
+  // charge tout le store : {salaireByMonth:{}, depenses: []}
+  let store = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { salaireByMonth: {}, depenses: [] };
+
+  // éléments
+  const salaireInput = document.getElementById('salaire');
+  const saveSalaryBtn = document.getElementById('saveSalary');
+  const clearMonthBtn = document.getElementById('clearMonth');
+  const nomInput = document.getElementById('nom');
+  const prixInput = document.getElementById('prix');
+  const dateInput = document.getElementById('date');
+  const addBtn = document.getElementById('add');
+  const exportBtn = document.getElementById('export');
+  const liste = document.getElementById('liste');
+  const totalEl = document.getElementById('total');
+  const resteEl = document.getElementById('reste');
+  const errorMsg = document.getElementById('errorMsg');
+  const moisSelect = document.getElementById('moisSelect');
+
+  // initialise le mois à aujourd’hui
+  let currentMonth = new Date().toISOString().slice(0,7);
+  moisSelect.value = currentMonth;
+
+  function saveStore(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  }
+
+  // formate nombre
+  function fmt(n){ return Number(n || 0).toFixed(2) + " DA"; }
+
+  // filtre dépenses par mois yyyy-mm
+  function depensesDuMois(mois){
+    return store.depenses.filter(d => d.date && d.date.startsWith(mois));
+  }
+
+  function refresh(){
+    // salaire du mois
+    salaireInput.value = store.salaireByMonth[currentMonth] || "";
+
+    // dépenses filtrées par mois
+    const depensesMois = depensesDuMois(currentMonth);
+
+    // totaux
+    const total = depensesMois.reduce((s,x) => s + Number(x.prix || 0), 0);
+    const salaire = Number(store.salaireByMonth[currentMonth] || 0);
+    const reste = salaire - total;
+
+    totalEl.textContent = fmt(total);
+    resteEl.textContent = fmt(reste);
+
+    // afficher liste
+    liste.innerHTML = "";
+    if (depensesMois.length === 0) {
+      liste.innerHTML = `<tr><td colspan="4" class="empty">Aucune dépense</td></tr>`;
+    } else {
+      depensesMois.forEach((d, i) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${d.date || ''}</td>
+                        <td>${(d.nom||'')}</td>
+                        <td>${Number(d.prix).toFixed(2)} DA</td>
+                        <td><button class="deleteBtn" data-i="${i}">Suppr</button></td>`;
+        liste.appendChild(tr);
+      });
+
+      // binder boutons delete (uniquement sur dépenses affichées)
+      document.querySelectorAll('.deleteBtn').forEach(btn=>{
+        btn.addEventListener('click', (ev) => {
+          const idx = Number(ev.currentTarget.getAttribute('data-i'));
+          // On supprime la dépense dans store.depenses, on trouve son index exact :
+          const depenseASuppr = depensesMois[idx];
+          if (confirm('Supprimer cette dépense ?')) {
+            const globalIndex = store.depenses.indexOf(depenseASuppr);
+            if (globalIndex > -1) {
+              store.depenses.splice(globalIndex,1);
+              saveStore();
+              refresh();
+            }
+          }
+        });
+      });
+    }
+
+    // graphique
+    let chartExpenses = total;
+    let chartReste = Math.max(reste, 0);
+    if (chartExpenses === 0 && chartReste === 0) {
+      createChart([1,0]);
+    } else {
+      createChart([chartExpenses, chartReste]);
+    }
+  }
+
+  // créer graphique
+  let pieChart = null;
+  function createChart(dataVals) {
+    try {
+      const ctx = document.getElementById('pieChart').getContext('2d');
+      if (pieChart) pieChart.destroy();
+      pieChart = new Chart(ctx, {
+        type: 'pie',
+        data: {
+          labels: ['Dépenses','Reste'],
+          datasets: [{
+            data: dataVals,
+            backgroundColor: ['#fb7185','#34d399'],
+            borderColor: 'rgba(0,0,0,0)',
+            borderWidth: 0
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: '#cfe7ff' }, position: 'bottom' }
+          }
+        }
+      });
+    } catch (e) {
+      console.error("Chart error:", e);
+      errorMsg.style.display = 'block';
+      errorMsg.textContent = "Erreur graphique: " + (e.message || e);
+    }
+  }
+
+  // sauvegarder salaire par mois
+  saveSalaryBtn.addEventListener('click', () => {
+    const s = parseFloat(salaireInput.value) || 0;
+    store.salaireByMonth[currentMonth] = s;
+    saveStore();
+    refresh();
+  });
+
+  // vider ce mois (salaire + dépenses)
+  clearMonthBtn.addEventListener('click', () => {
+    if (!confirm(`Vider toutes les données du mois ${currentMonth} ?`)) return;
+    // supprimer salaire du mois
+    delete store.salaireByMonth[currentMonth];
+    // supprimer dépenses du mois
+    store.depenses = store.depenses.filter(d => !d.date.startsWith(currentMonth));
+    saveStore();
+    refresh();
+  });
+
+  // ajouter dépense
+  addBtn.addEventListener('click', () => {
+    const nom = (nomInput.value || "").trim();
+    const prix = parseFloat(prixInput.value);
+    // Si date non remplie, on met date du jour
+    const dateVal = dateInput.value || new Date().toISOString().slice(0,10);
+
+    // vérifier validité
+    if (!nom || isNaN(prix) || prix <= 0) {
+      alert("Remplis correctement : nom + prix (>0).");
+      return;
+    }
+    // On force la date à être dans le mois courant (sinon on peut ajouter dépense hors mois affiché)
+    if (!dateVal.startsWith(currentMonth)) {
+      alert(`La date doit être dans le mois sélectionné : ${currentMonth}`);
+      return;
+    }
+
+    store.depenses.push({ nom, prix: Number(prix), date: dateVal });
+    saveStore();
+    nomInput.value = ""; prixInput.value = ""; dateInput.value = "";
+    refresh();
+  });
+
+  // export CSV : toutes les dépenses du mois actuel
+  exportBtn.addEventListener('click', () => {
+    const depensesMois = depensesDuMois(currentMonth);
+    if (depensesMois.length === 0) { alert("Aucune dépense à exporter."); return; }
+    let csv = "date,nom,prix\n";
+    depensesMois.forEach(d => {
+      csv += `${d.date},"${d.nom.replace(/"/g,'""')}",${Number(d.prix).toFixed(2)}\n`;
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `depenses_export_${currentMonth}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  // quand on change de mois
+  moisSelect.addEventListener('change', () => {
+    currentMonth = moisSelect.value;
+    refresh();
+  });
+
+  // init
+  refresh();
+});
+</script>
+</body>
+</html>
